@@ -1,20 +1,24 @@
-// Utility functions and definitions.
-// Nothing here is specific to asteroids.
-// Everything is designed to be as reusable as possible in many different contexts.
-export { Vec, flatMap, not, elem, except, attr, isNotNullOrUndefined, RNG, IMPLEMENT_THIS }
-export type { IMPLEMENT_THIS_TYPE }
+export { not, attr, RNG };
 import { NoteSpecification } from "./types";
 
+/**
+ * Parses CSV content to extract an array of NoteSpecifications.
+ * Assumes the CSV format: user_played, instrument_name, velocity, pitch, start, end.
+ * @param csvContent - The CSV content as a string.
+ * @returns An array of NoteSpecification objects parsed from the CSV content.
+ */
 export function parseCSV(csvContent: string): NoteSpecification[] {
+    // Split the CSV content into rows, removing any leading/trailing whitespace and ignoring the header row
     const rows = csvContent.trim().split("\n").slice(1);
 
+    // Map each row to a NoteSpecification object
     return rows.map((row) => {
         const [user_played, instrument_name, velocity, pitch, start, end] = row.split(",");
 
         return {
             user_played: user_played.toLowerCase() === 'true',
             instrument_name,
-            velocity: parseFloat(velocity) / 127,
+            velocity: parseFloat(velocity) / 127, // Normalize velocity to the range [0, 1]
             pitch,
             start: parseFloat(start),
             end: parseFloat(end),
@@ -22,137 +26,60 @@ export function parseCSV(csvContent: string): NoteSpecification[] {
     });
 }
 
-/**
- * A random number generator which provides two pure functions
- * `hash` and `scaleToRange`.  Call `hash` repeatedly to generate the
- * sequence of hashes.
- */
-// abstract class RNG {
-//     // LCG using GCC's constants
-//     private static m = 0x80000000; // 2**31
-//     private static a = 1103515245;
-//     private static c = 12345;
-
-//     /**
-//      * Call `hash` repeatedly to generate the sequence of hashes.
-//      * @param seed 
-//      * @returns a hash of the seed
-//      */
-//     public static hash = (seed: number) => (RNG.a * seed + RNG.c) % RNG.m;
-
-//     /**
-//  h    * Takes hash value and scales it to the range [-1, 1]
-//      */
-//     public static scale = (hash: number) => (2 * hash) / (RNG.m - 1) - 1;
-// }
-
 abstract class RNG {
-    // LCG using GCC's constants
-    private static m = 0x80000000; // 2**31
-    private static a = 1103515245;
-    private static c = 12345;
+    // Constants for Linear Congruential Generator (LCG)
+    private static m = 0x80000000; // 2**31 (modulus)
+    private static a = 1103515245; // multiplier
+    private static c = 12345; // increment
 
     /**
-     * Call `hash` repeatedly to generate the sequence of hashes.
-     * @param seed 
-     * @returns a hash of the seed
+     * Generates a hash value based on the seed using a Linear Congruential Generator (LCG).
+     * @param seed - The seed value to generate the hash.
+     * @returns A hash value derived from the seed.
      */
     public static hash = (seed: number) => (RNG.a * seed + RNG.c) % RNG.m;
 
     /**
-     * Takes hash value and scales it to the range [-1, 1]
+     * Scales a hash value to the range [-1, 1].
+     * @param hash - The hash value to be scaled.
+     * @returns The scaled value in the range [-1, 1].
      */
     public static scale = (hash: number) => (2 * hash) / (RNG.m - 1) - 1;
 
     /**
-     * Scale a hash to the range [0, 1]
+     * Scales a hash value to the range [0, 1].
+     * @param hash - The hash value to be scaled.
+     * @returns The scaled value in the range [0, 1].
      */
     public static scaleToRange01 = (hash: number) => hash / RNG.m;
 
     /**
-     * Scale a hash to a given range [min, max]
+     * Scales a hash value to a specified range [min, max].
+     * @param hash - The hash value to be scaled.
+     * @param min - The minimum value of the target range.
+     * @param max - The maximum value of the target range.
+     * @returns The scaled value within the range [min, max].
      */
     public static scaleToRange = (hash: number, min: number, max: number) => {
         return RNG.scaleToRange01(hash) * (max - min) + min;
     }
 }
 
+/**
+ * Inverts the boolean result of a given function.
+ * @param f - A function that returns a boolean value.
+ * @param x - The value to be tested by the function.
+ * @returns A function that returns the inverse of the boolean result of f(x).
+ */
+const not = <T>(f: (x: T) => boolean) => (x: T) => !f(x);
 
 /**
- * A simple immutable vector class
+ * Sets multiple attributes on an SVG or DOM element at once.
+ * @param e - The element to which attributes will be added.
+ * @param o - A property bag where each key-value pair represents an attribute and its value.
  */
-class Vec {
-    constructor(public readonly x: number = 0, public readonly y: number = 0) { }
-    add = (b: Vec) => new Vec(this.x + b.x, this.y + b.y)
-    sub = (b: Vec) => this.add(b.scale(-1))
-    len = () => Math.sqrt(this.x * this.x + this.y * this.y)
-    scale = (s: number) => new Vec(this.x * s, this.y * s)
-    ortho = () => new Vec(this.y, -this.x)
-    rotate = (deg: number) =>
-        (rad => (
-            (cos, sin, { x, y }) => new Vec(x * cos - y * sin, x * sin + y * cos)
-        )(Math.cos(rad), Math.sin(rad), this)
-        )(Math.PI * deg / 180)
-
-    static unitVecInDirection = (deg: number) => new Vec(0, -1).rotate(deg)
-    static Zero = new Vec();
+const attr = (e: Element, o: { [p: string]: unknown }) => { 
+    for (const k in o) {
+        e.setAttribute(k, String(o[k])); 
+    }
 }
-
-/**
- * apply f to every element of a and return the result in a flat array
- * @param a an array
- * @param f a function that produces an array
- */
-function flatMap<T, U>(
-    a: ReadonlyArray<T>,
-    f: (a: T) => ReadonlyArray<U>
-): ReadonlyArray<U> {
-    return Array.prototype.concat(...a.map(f));
-}
-
-const
-    /**
-     * Composable not: invert boolean result of given function
-     * @param f a function returning boolean
-     * @param x the value that will be tested with f
-     */
-    not = <T>(f: (x: T) => boolean) => (x: T) => !f(x),
-    /**
-     * is e an element of a using the eq function to test equality?
-     * @param eq equality test function for two Ts
-     * @param a an array that will be searched
-     * @param e an element to search a for
-     */
-    elem =
-        <T>(eq: (_: T) => (_: T) => boolean) =>
-            (a: ReadonlyArray<T>) =>
-                (e: T) => a.findIndex(eq(e)) >= 0,
-    /**
-     * array a except anything in b
-     * @param eq equality test function for two Ts
-     * @param a array to be filtered
-     * @param b array of elements to be filtered out of a
-     */
-    except =
-        <T>(eq: (_: T) => (_: T) => boolean) =>
-            (a: ReadonlyArray<T>) =>
-                (b: ReadonlyArray<T>) => a.filter(not(elem(eq)(b))),
-    /**
-     * set a number of attributes on an Element at once
-     * @param e the Element
-     * @param o a property bag
-     */
-    attr = (e: Element, o: { [p: string]: unknown }) => { for (const k in o) e.setAttribute(k, String(o[k])) }
-/**
- * Type guard for use in filters
- * @param input something that might be null or undefined
- */
-function isNotNullOrUndefined<T extends object>(input: null | undefined | T): input is T {
-    return input != null;
-}
-
-/**
- * used in exercises only!
- */
-type IMPLEMENT_THIS_TYPE = any;
-const IMPLEMENT_THIS: IMPLEMENT_THIS_TYPE = undefined;

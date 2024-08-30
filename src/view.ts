@@ -1,16 +1,15 @@
-export { updateView }
+export { updateView };
 
-import { State, Body, Note, Constants, NoteSpecification } from './types';
-import { attr, isNotNullOrUndefined } from './util';
-import * as Tone from "tone";
-import { SampleLibrary } from "./tonejs-instruments";
-import { Instrument } from "tone/build/esm/instrument/Instrument";
-import { Samples } from "tone/build/esm/core/type/Units";
-import { interval } from 'rxjs';
-import { scan, takeWhile } from 'rxjs/operators';
+import { State } from './types';
+import { attr } from './util';
 
-let samples: { [key: string]: Tone.Sampler } = {};
-
+/**
+ * Creates a new SVG element with the given namespace, name, and attributes.
+ * @param namespace - The namespace URI for the SVG element.
+ * @param name - The name of the SVG element to create.
+ * @param props - A record of attributes to set on the SVG element.
+ * @returns The newly created SVG element.
+ */
 function createSvgElement<T extends SVGElement>(
   namespace: string | null,
   name: string,
@@ -21,110 +20,116 @@ function createSvgElement<T extends SVGElement>(
   return elem;
 }
 
+/**
+ * Updates the view of the game based on the current state.
+ * @param onFinish - A callback function to be called when the game is over.
+ * @returns A function that takes the current game state and updates the view.
+ */
 function updateView(onFinish: () => void) {
-  return function (s: State): void {
-    const svg = document.getElementById('svgCanvas');
-    if (!svg) return;
+  return (s: State): void => {
+    // Get the SVG canvas element where game elements are rendered
+    const svgCanvas = document.getElementById('svgCanvas');
+    if (!svgCanvas) return; // Exit if the SVG canvas is not found
 
-    const scoreText = document.getElementById('scoreText');
-    if (scoreText) {
-      scoreText.textContent = `${s.score}`;
-    }
+    /**
+     * Updates the text content of an element with the specified ID.
+     * @param id - The ID of the element to update.
+     * @param text - The new text content to set.
+     */
+    const updateTextContentbyId = (id: string, text: string) => {
+      const element = document.getElementById(id);
+      if (element) {
+        element.textContent = text;
+      }
+    };
 
-    const multiplierText = document.getElementById('multiplierText');
-    if (multiplierText) {
-      multiplierText.textContent = `${s.multiplier}`;
-    }
+    // Update the score and multiplier text elements
+    updateTextContentbyId('scoreText', `${s.score}`);
+    updateTextContentbyId('multiplierText', `${s.multiplier}`);
 
-    // Handle game over state
+    // Show or hide the "Game Over" element based on the game state
     const gameOverElement = document.getElementById('gameOver');
-    if (s.gameOver) {
-      if (gameOverElement) {
-        gameOverElement.setAttribute('visibility', 'visible');
-      }
-      onFinish();
-    } else {
-      if (gameOverElement) {
-        gameOverElement.setAttribute('visibility', 'hidden');
-      }
+    if (gameOverElement) {
+      gameOverElement.setAttribute('visibility', s.gameOver ? 'visible' : 'hidden');
     }
 
-    s.exit.forEach(note => {
-      const noteElement = document.getElementById(note.noteId);
-      if (noteElement) {
-        svg.removeChild(noteElement);
-      }
+    // Call the onFinish callback if the game is over
+    if (s.gameOver) {
+      onFinish();
+    }
 
-      const tailElement = document.getElementById(`${note.noteId}-tail`);
-      if (tailElement) {
-        svg.removeChild(tailElement);
-      }
+    // Remove elements for notes that have exited the screen
+    s.exit.forEach(note => {
+      /**
+       * Removes an SVG element by its ID.
+       * @param id - The ID of the element to remove.
+       */
+      const removeElementById = (id: string) => {
+        const element = document.getElementById(id);
+        if (element) {
+          svgCanvas.removeChild(element);
+        }
+      };
+      removeElementById(note.noteId);
+      removeElementById(`${note.noteId}-tail`);
     });
 
+    // Update or create elements for notes that are still active
     s.note.forEach(note => {
       if (note.user_played) {
-        let noteElement = document.getElementById(note.noteId);
-
+        let noteElement: SVGCircleElement | null = document.getElementById(note.noteId);
         const noteDuration = note.end - note.start;
+
+        // Hide the note if it has moved past the visible area
         if (note.positionY >= 360 && noteElement) {
           noteElement.style.visibility = 'hidden';
         }
-        if (noteDuration > 1000) {
-          let tailElement: SVGRectElement | null = document.getElementById(`${note.noteId}-tail`) as SVGRectElement;
 
-          if (!tailElement) {
-            tailElement = createSvgElement<SVGRectElement>('http://www.w3.org/2000/svg', 'rect', {
+        // Handle long notes with a tail
+        if (noteDuration > 1000) {
+          let noteTailElement: SVGRectElement | null = document.getElementById(`${note.noteId}-tail`);
+          if (!noteTailElement) {
+            // Create a new tail element if it doesn't exist
+            noteTailElement = createSvgElement<SVGRectElement>('http://www.w3.org/2000/svg', 'rect', {
               id: `${note.noteId}-tail`,
               fill: note.fillColor,
             });
-            svg.appendChild(tailElement);
+            svgCanvas.appendChild(noteTailElement);
           }
 
+          // Calculate the visible part of the tail and update its attributes
           const fullTailHeight = noteDuration / 10;
-          let visibleTailHeight = fullTailHeight;
           const tailTopY = note.positionY - fullTailHeight;
-          if (tailTopY > 360) {
-            visibleTailHeight = 0;
-          } else if (note.positionY > 360) {
-            visibleTailHeight = 360 - tailTopY;
-          }
+          const tailVisibleHeight = Math.max(0, Math.min(fullTailHeight, 360 - tailTopY));
 
-          attr(tailElement, {
+          attr(noteTailElement, {
             x: note.positionX - note.radius,
             y: Math.min(note.positionY - fullTailHeight, 360),
             width: note.radius * 2,
-            height: visibleTailHeight,
+            height: tailVisibleHeight,
           });
         }
 
+        // Create or update the note element
         if (!noteElement) {
           noteElement = createSvgElement<SVGCircleElement>('http://www.w3.org/2000/svg', 'circle', {
             id: note.noteId,
             r: String(note.radius),
             fill: note.fillColor,
           });
-          svg.appendChild(noteElement);
+          svgCanvas.appendChild(noteElement);
         }
 
         attr(noteElement, {
           cx: note.positionX,
-          cy: note.positionY
+          cy: note.positionY,
         });
+
+        // Call the onFinish callback if the game is over
         if (s.gameOver) {
           onFinish();
-      }
+        }
       }
     });
   };
-}
-
-/**
- * Function to update element attributes
- * @param element The DOM element
- * @param attributes Attributes to update
- */
-function attrs(element: Element, attributes: { [key: string]: any }) {
-    Object.keys(attributes).forEach(key => {
-        element.setAttribute(key, attributes[key]);
-    });
 }
