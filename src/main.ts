@@ -1,241 +1,229 @@
-/**
- * Inside this file you will use the classes and functions from rx.js
- * to add visuals to the svg element in index.html, animate them, and make them interactive.
- *
- * Study and complete the tasks in observable exercises first to get ideas.
- *
- * Course Notes showing Asteroids in FRP: https://tgdwyer.github.io/asteroids/
- *
- * You will be marked on your functional programming style
- * as well as the functionality that you implement.
- *
- * Document your code!
- */
-
 import "./style.css";
 
-import { fromEvent, interval, merge } from "rxjs";
-import { map, filter, scan } from "rxjs/operators";
+import { fromEvent, interval, merge, Observable, of, from, timer, mergeMap, Subscription } from "rxjs";
+import { map, filter, scan, withLatestFrom, take, startWith } from "rxjs/operators";
+import { State, Key, Event, Action, NoteSpecification, Constants, ActiveNote, KeyUpDownEvent } from './types'
+import { initialState, reduceState, CreateNote, Tick, NotePress } from './state'
+import { parseCSV } from "./util";
+import { updateView } from './view'
 import * as Tone from "tone";
 import { SampleLibrary } from "./tonejs-instruments";
 
-/** Constants */
 
-const Viewport = {
-    CANVAS_WIDTH: 200,
-    CANVAS_HEIGHT: 400,
-} as const;
+export function main(csvContents: string, samples: { [key: string]: Tone.Sampler }) {
+  const startButton = document.querySelector("#startButton") as HTMLElement;
 
-const Constants = {
-    TICK_RATE_MS: 500,
-    SONG_NAME: "RockinRobin",
-} as const;
+  const startGame = () => {
+    if (Tone.context.state !== 'running') {
+      Tone.context.resume().then(() => console.log('AudioContext resumed.'));
+    }
+    startButton.style.display = 'none';
+  }
 
-const Note = {
-    RADIUS: 0.07 * Viewport.CANVAS_WIDTH,
-    TAIL_WIDTH: 10,
-};
+  startButton.addEventListener("click", startGame);
 
-/** User input */
+  const svg = document.querySelector("#svgCanvas") as SVGGraphicsElement & HTMLElement;
+  const preview = document.querySelector("#svgPreview") as SVGGraphicsElement & HTMLElement;
+  const gameover = document.querySelector("#gameOver") as SVGGraphicsElement & HTMLElement;
+  const container = document.querySelector("#main") as HTMLElement;
 
-type Key = "KeyH" | "KeyJ" | "KeyK" | "KeyL";
+  svg.setAttribute("height", `${Constants.CANVAS_HEIGHT}`);
+  svg.setAttribute("width", `${Constants.CANVAS_WIDTH}`);
 
-type Event = "keydown" | "keyup" | "keypress";
+  const notes: NoteSpecification[] = parseCSV(csvContents);
 
-/** Utility functions */
+  const noteStream$ = of(...notes).pipe(
+    mergeMap(note =>
+      timer(note.start * 1000).pipe(
+        map(() => new CreateNote(note))
+      )
+    )
+  );
 
-/** State processing */
+  const gameClock$ = interval(10).pipe(map(elapsed => new Tick(elapsed)));
 
-type State = Readonly<{
-    gameEnd: boolean;
-}>;
+  const key$ = (e: Event, k: Key) => fromEvent<KeyboardEvent>(document, e).pipe(filter(({ code }) => code === k));
+  const pressHDown$ = key$('keydown', 'KeyH').pipe(map(_ => new NotePress(40, samples)));
+  const pressJDown$ = key$('keydown', 'KeyJ').pipe(map(_ => new NotePress(80, samples)));
+  const pressKDown$ = key$('keydown', 'KeyK').pipe(map(_ => new NotePress(120, samples)));
+  const pressLDown$ = key$('keydown', 'KeyL').pipe(map(_ => new NotePress(160, samples)));
 
-const initialState: State = {
-    gameEnd: false,
-} as const;
+  const action$: Observable<Action> = merge(gameClock$, noteStream$, pressHDown$, pressJDown$, pressKDown$, pressLDown$);
 
-/**
- * Updates the state by proceeding with one time step.
- *
- * @param s Current state
- * @returns Updated state
- */
-const tick = (s: State) => s;
+  const state$: Observable<State> = action$.pipe(
+    scan((state: State, action: Action) => reduceState(state, action), initialState),
+    mergeMap(state => of(state))
+  );
 
-/** Rendering (side effects) */
+  const handleSideEffects = (state: State) => {
+    const noteToPlay = state.note.find(note => note.positionY >= 350 && note.positionY <= 360 && !note.user_played && !playedNoteIds.has(note.noteId));
+  
+    if (noteToPlay) {
+      playNote(noteToPlay, samples);
+      playedNoteIds.add(noteToPlay.noteId);
+    }
 
-/**
- * Displays a SVG element on the canvas. Brings to foreground.
- * @param elem SVG element to display
- */
-const show = (elem: SVGGraphicsElement) => {
-    elem.setAttribute("visibility", "visible");
-    elem.parentNode!.appendChild(elem);
-};
+    updateView(() => {})(state);
+  }
 
-/**
- * Hides a SVG element on the canvas.
- * @param elem SVG element to hide
- */
-const hide = (elem: SVGGraphicsElement) =>
-    elem.setAttribute("visibility", "hidden");
+  const subscription: Subscription = state$.subscribe(state => {
+    handleSideEffects(state);
+    if (state.gameOver) {
+      subscription.unsubscribe();
+    }
+  });
 
-/**
- * Creates an SVG element with the given properties.
- *
- * See https://developer.mozilla.org/en-US/docs/Web/SVG/Element for valid
- * element names and properties.
- *
- * @param namespace Namespace of the SVG element
- * @param name SVGElement name
- * @param props Properties to set on the SVG element
- * @returns SVG element
- */
-const createSvgElement = (
-    namespace: string | null,
-    name: string,
-    props: Record<string, string> = {},
-) => {
-    const elem = document.createElementNS(namespace, name) as SVGElement;
-    Object.entries(props).forEach(([k, v]) => elem.setAttribute(k, v));
-    return elem;
-};
+  const keyPress$ = merge(
+    key$('keydown', 'KeyH'),
+    key$('keydown', 'KeyJ'),
+    key$('keydown', 'KeyK'),
+    key$('keydown', 'KeyL')
+  );
 
-/**
- * This is the function called on page load. Your main game loop
- * should be called here.
- */
-export function main(csv_contents: string) {
-    // Canvas elements
-    const svg = document.querySelector("#svgCanvas") as SVGGraphicsElement &
-        HTMLElement;
-    const preview = document.querySelector(
-        "#svgPreview",
-    ) as SVGGraphicsElement & HTMLElement;
-    const gameover = document.querySelector("#gameOver") as SVGGraphicsElement &
-        HTMLElement;
-    const container = document.querySelector("#main") as HTMLElement;
+  const playedNoteIds = new Set<String>();
 
-    svg.setAttribute("height", `${Viewport.CANVAS_HEIGHT}`);
-    svg.setAttribute("width", `${Viewport.CANVAS_WIDTH}`);
+  function mergeKeyUpDown(): Observable<KeyUpDownEvent> {
+    const keyDown$ = fromEvent<KeyboardEvent>(document, "keydown").pipe(
+      filter(event => ['H', 'J', 'K', 'L'].includes(event.key.toUpperCase())),
+      map(event => ({
+        start: true,
+        key: event.key.toUpperCase(),
+      }))
+    );
 
-    // Text fields
-    const multiplier = document.querySelector("#multiplierText") as HTMLElement;
-    const scoreText = document.querySelector("#scoreText") as HTMLElement;
-    const highScoreText = document.querySelector(
-        "#highScoreText",
-    ) as HTMLElement;
+    const keyUp$ = fromEvent<KeyboardEvent>(document, "keyup").pipe(
+      filter(event => ['H', 'J', 'K', 'L'].includes(event.key.toUpperCase())),
+      map(event => ({
+        start: false,
+        key: event.key.toUpperCase(),
+      })),
+      take(1)
+    );
 
-    /** User input */
+    return keyDown$.pipe(
+      mergeMap((keyDownEvent) =>
+        keyUp$.pipe(
+          startWith(keyDownEvent)
+        )
+      )
+    );
+  }
 
-    const key$ = fromEvent<KeyboardEvent>(document, "keypress");
+  const keys = ['H', 'J', 'K', 'L'];
 
-    const fromKey = (keyCode: Key) =>
-        key$.pipe(filter(({ code }) => code === keyCode));
+  const activeNotes: Map<string, ActiveNote> = new Map();
 
-    /** Determines the rate of time steps */
-    const tick$ = interval(Constants.TICK_RATE_MS);
+  from(keys).pipe(
+    mergeMap(key =>
+      mergeKeyUpDown().pipe(
+        withLatestFrom(state$),
+        map(([event, state]) => {
+          const keyMap: { [key: string]: number } = {
+            'H': 40,
+            'J': 80,
+            'K': 120,
+            'L': 160
+          };
 
-    /**
-     * Renders the current state to the canvas.
-     *
-     * In MVC terms, this updates the View using the Model.
-     *
-     * @param s Current state
-     */
-    const render = (s: State) => {
-        // Add blocks to the main grid canvas
-        const greenCircle = createSvgElement(svg.namespaceURI, "circle", {
-            r: `${Note.RADIUS}`,
-            cx: "20%",
-            cy: "200",
-            style: "fill: green",
-            class: "shadow",
-        });
+          const column = keyMap[event.key];
+          if (column === undefined) return { event, note: null };
 
-        const redCircle = createSvgElement(svg.namespaceURI, "circle", {
-            r: `${Note.RADIUS}`,
-            cx: "40%",
-            cy: "50",
-            style: "fill: red",
-            class: "shadow",
-        });
+          const noteWithTail = event.start ? 
+            state.note.find(note =>
+              note.positionX === column &&
+              note.tailHeight !== undefined &&
+              note.tailHeight > 0 &&
+              note.positionY >= 320 &&
+              note.positionY <= 360
+            ) :
+            null;
 
-        const blueCircle = createSvgElement(svg.namespaceURI, "circle", {
-            r: `${Note.RADIUS}`,
-            cx: "60%",
-            cy: "50",
-            style: "fill: blue",
-            class: "shadow",
-        });
-
-        const yellowCircle = createSvgElement(svg.namespaceURI, "circle", {
-            r: `${Note.RADIUS}`,
-            cx: "80%",
-            cy: "50",
-            style: "fill: yellow",
-            class: "shadow",
-        });
-
-        svg.appendChild(greenCircle);
-        svg.appendChild(redCircle);
-        svg.appendChild(blueCircle);
-        svg.appendChild(yellowCircle);
+          return { event, note: noteWithTail };
+        })
+      )
+    )
+  ).subscribe(({ event, note }) => {
+    const keyMap: { [key: string]: string } = {
+      'H': 'green',
+      'J': 'red',
+      'K': 'blue',
+      'L': 'yellow'
     };
 
-    const source$ = tick$
-        .pipe(scan((s: State) => ({ gameEnd: false }), initialState))
-        .subscribe((s: State) => {
-            render(s);
-
-            if (s.gameEnd) {
-                show(gameover);
-            } else {
-                hide(gameover);
-            }
-        });
+    if (event.start && note) {
+      playNoteWithTail(note, samples);
+      activeNotes.set(event.key, {
+        note: note,
+        instrument: note.instrument_name,
+      });
+    } else if (!event.start) {
+      const activeNote = activeNotes.get(event.key);
+      if (activeNote) {
+        const noteName = Tone.Frequency(activeNote.note.pitch, "midi").toNote();
+        samples[activeNote.instrument].triggerRelease(noteName);
+        activeNotes.delete(event.key);
+      }
+    }
+  });
 }
 
-// The following simply runs your main function on window load.  Make sure to leave it in place.
-// You should not need to change this, beware if you are.
 if (typeof window !== "undefined") {
-    // Load in the instruments and then start your game!
-    const samples = SampleLibrary.load({
-        instruments: [
-            "bass-electric",
-            "violin",
-            "piano",
-            "trumpet",
-            "saxophone",
-            "trombone",
-            "flute",
-        ], // SampleLibrary.list,
-        baseUrl: "samples/",
-    });
+  const samples = SampleLibrary.load({
+    instruments: [
+      "bass-electric",
+      "violin",
+      "piano",
+      "trumpet",
+      "saxophone",
+      "trombone",
+      "flute"
+    ],
+    baseUrl: "samples/",
+  });
 
-    const start_game = (contents: string) => {
-        document.body.addEventListener(
-            "mousedown",
-            function () {
-                main(contents);
-            },
-            { once: true },
-        );
-    };
+  const startGame = (contents: string) => {
+    document.body.addEventListener("mousedown", () => main(contents, samples), { once: true });
+  };
 
-    const { protocol, hostname, port } = new URL(import.meta.url);
-    const baseUrl = `${protocol}//${hostname}${port ? `:${port}` : ""}`;
+  const { protocol, hostname, port } = new URL(import.meta.url);
+  const baseUrl = `${protocol}//${hostname}${port ? `:${port}` : ""}`;
 
-    Tone.ToneAudioBuffer.loaded().then(() => {
-        for (const instrument in samples) {
-            samples[instrument].toDestination();
-            samples[instrument].release = 0.5;
-            fetch(`${baseUrl}/assets/${Constants.SONG_NAME}.csv`)
-                .then((response) => response.text())
-                .then((text) => start_game(text))
-                .catch((error) =>
-                    console.error("Error fetching the CSV file:", error),
-                );
-        }
-    });
+  Tone.ToneAudioBuffer.loaded().then(() => {
+    for (const instrument in samples) {
+      samples[instrument].toDestination();
+      samples[instrument].release = 0.5;
+    }
+
+    fetch(`${baseUrl}/assets/${Constants.SONG_NAME}.csv`)
+      .then((response) => response.text())
+      .then((text) => startGame(text))
+      .catch((error) => console.error("Error fetching the CSV file:", error));
+  });
+}
+
+function playNote(note: NoteSpecification, samples: { [key: string]: Tone.Sampler }) {
+  const noteName = Tone.Frequency(note.pitch, "midi").toNote();
+  const sample = samples[note.instrument_name];
+  
+  if (sample) {
+    sample.triggerAttackRelease(
+      noteName,
+      (note.end - note.start) / 1000,
+      undefined,
+      note.velocity
+    );
+  }
+}
+
+function playNoteWithTail(note: NoteSpecification, samples: { [key: string]: Tone.Sampler }) {
+  const noteName = Tone.Frequency(note.pitch, "midi").toNote();
+  const sample = samples[note.instrument_name];
+  
+  if (sample) {
+    sample.triggerAttack(
+      noteName,
+      undefined,
+      note.velocity
+    );
+  }
 }

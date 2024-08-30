@@ -2,9 +2,51 @@
 <html>
     <head>
         <title>FIT2102 A1 2023</title>
+        <style>
+            .key {
+                display: inline-block;
+                width: 50px;
+                height: 50px;
+                border: 1px solid black;
+                text-align: center;
+                line-height: 50px;
+                margin: 10px;
+                font-size: 24px;
+            }
+
+            .highlight {
+                background-color: yellow;
+            }
+
+            .flex {
+                display: flex;
+            }
+
+            .row {
+                flex-direction: row;
+            }
+
+            .col {
+                flex-direction: column;
+            }
+
+            .text {
+                margin-bottom: 10px;
+            }
+
+            svg {
+                margin-right: 20px;
+            }
+            .gameover {
+                font-size: 24px;
+                font-weight: bold;
+                fill: red;
+            }
+        </style>
     </head>
     <body>
         <h1>Guitar Hero</h1>
+        <button id="startButton"> Start Game</button>
         <main id="main" class="flex row">
             <svg id="svgCanvas" viewBox="0 0 200 400">
                 <defs>
@@ -113,7 +155,13 @@
                     stroke-width="5"
                 />
 
-                <circle
+                <!-- Circles representing notes, which will be highlighted when keys are pressed -->
+                <!-- <circle id="noteH" cx="20%" cy="330" r="5%" fill="url(#greenGradient)" stroke="transparent" stroke-width="2"/>
+                <circle id="noteJ" cx="40%" cy="350" r="5%" fill="url(#redGradient)" stroke="transparent" stroke-width="2"/>
+                <circle id="noteK" cx="60%" cy="350" r="5%" fill="url(#blueGradient)" stroke="transparent" stroke-width="2"/>
+                <circle id="noteL" cx="80%" cy="350" r="5%" fill="url(#yellowGradient)" stroke="transparent" stroke-width="2"/> -->
+
+                <!-- <circle
                     cx="20%"
                     cy="350"
                     r="5%"
@@ -144,7 +192,7 @@
                     fill="url(#yellowGradient)"
                     stroke="transparent"
                     stroke-width="2"
-                />
+                /> -->
 
                 <!-- game over text box -->
                 <g id="gameOver" visibility="hidden">
@@ -172,6 +220,12 @@
                         <span class="left">Highscore: </span>
                         <span class="right" id="highScoreText">...</span>
                     </div>
+                </div>
+                <div id="keyIndicators" class="flex row">
+                    <div id="KeyH" class="key">H</div>
+                    <div id="KeyJ" class="key">J</div>
+                    <div id="KeyK" class="key">K</div>
+                    <div id="KeyL" class="key">L</div>
                 </div>
             </div>
         </main>
